@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>vROX AI Avatar</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#07122e;color:#fff;font-family:system-ui,Arial;text-align:center}
+main{max-width:760px;margin:auto;padding:18px}
+h1{color:#65a5ff;margin:8px 0}p{color:#c8d8f5;line-height:1.7}
+canvas{width:100%;max-height:68vh;object-fit:contain;background:#101b3c;border:1px solid #3159a8;border-radius:18px}
+button{background:#1769e0;color:white;border:0;border-radius:12px;padding:13px 20px;font-size:16px;margin:8px}
+#status{font-size:14px;color:#a9c8ff}
+video{display:none}
+</style>
+</head>
+<body><main>
+<h1>vROX AI Avatar</h1>
+<p>نسخة تجريبية: الكاميرا تتبع حركة وجهك، وتعرض شخصية vROX بدلاً من صورة الكاميرا.</p>
+<canvas id="out" width="1365" height="1092"></canvas>
+<div><button id="start">تشغيل الكاميرا والـ Avatar</button><button id="stop">إيقاف</button></div>
+<div id="status">اضغط تشغيل واسمح للمتصفح باستخدام الكاميرا والميكروفون.</div>
+<video id="cam" playsinline autoplay muted></video>
+</main>
+<script type="module">
+import { FaceLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+const canvas=document.querySelector('#out'),ctx=canvas.getContext('2d');
+const video=document.querySelector('#cam'),status=document.querySelector('#status');
+const img=new Image();img.src='./avatar.png';
+let stream=null,landmarker=null,raf=0,lastMouth=0,started=false;
+function draw(scale=1,angle=0,mouth=0){
+ ctx.clearRect(0,0,canvas.width,canvas.height);
+ ctx.save();ctx.translate(canvas.width/2,canvas.height/2);ctx.rotate(angle);ctx.scale(scale,scale);
+ ctx.drawImage(img,-canvas.width/2,-canvas.height/2,canvas.width,canvas.height);
+ // Animated mouth overlay, positioned over the portrait's mouth.
+ const openness=Math.max(0,Math.min(1,mouth));
+ if(openness>0.06){
+   ctx.fillStyle="#54232c";ctx.beginPath();
+   ctx.ellipse( canvas.width*0.005, canvas.height*0.0, 24+openness*7, 5+openness*18, 0,0,Math.PI*2);ctx.fill();
+   ctx.fillStyle="#f2b4b5";ctx.beginPath();
+   ctx.ellipse(canvas.width*0.005, canvas.height*0.0+openness*5, 15, 2+openness*6,0,0,Math.PI*2);ctx.fill();
+ }
+ ctx.restore();
+}
+async function start(){
+ try{
+ status.textContent='جاري تحميل تتبع الوجه...';
+ stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'},audio:true});
+ video.srcObject=stream;await video.play();
+ const vision=await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+ landmarker=await FaceLandmarker.createFromOptions(vision,{baseOptions:{modelAssetPath:"https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"},runningMode:"VIDEO",numFaces:1});
+ started=true;status.textContent='يعمل الآن — حرّك رأسك وتكلم لتجربة الحركة.';
+ loop();
+ }catch(e){status.textContent='تعذر التشغيل: افتح الصفحة عبر HTTPS في Chrome واسمح بالكاميرا. '+e.message;}
+}
+function loop(){
+ if(!started)return;
+ let scale=1,angle=0,mouth=0;
+ if(video.readyState>=2){
+  const result=landmarker.detectForVideo(video,performance.now());
+  if(result.faceLandmarks?.length){
+   const p=result.faceLandmarks[0];
+   const left=p[33],right=p[263],top=p[10],bottom=p[152];
+   angle=Math.atan2(right.y-left.y,right.x-left.x)*0.35;
+   scale=1+Math.max(-.04,Math.min(.05,(0.22-(bottom.y-top.y))*.35));
+   const upper=p[13],lower=p[14];
+   mouth=Math.max(0,Math.min(1,Math.abs(lower.y-upper.y)*22));
+  }
+ }
+ draw(scale,angle,mouth);raf=requestAnimationFrame(loop);
+}
+function stop(){started=false;cancelAnimationFrame(raf);if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;draw();status.textContent='تم إيقاف الكاميرا.';}
+document.querySelector('#start').onclick=start;
+document.querySelector('#stop').onclick=stop;
+img.onload=()=>draw();
+</script></body></html>
